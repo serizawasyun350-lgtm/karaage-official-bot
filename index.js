@@ -1,0 +1,196 @@
+const {
+    Client,
+    GatewayIntentBits,
+    REST,
+    Routes,
+    SlashCommandBuilder,
+    ChannelType,
+    PermissionFlagsBits,
+    EmbedBuilder
+} = require('discord.js');
+const { keepAlive, addLog } = require('./keep.alive.js');
+
+const client = new Client({
+    intents: [GatewayIntentBits.Guilds]
+});
+
+global.discordClient = client;
+
+const TOKEN = process.env.DISCORD_TOKEN;
+const CLIENT_ID = process.env.CLIENT_ID;
+
+// 共通チャンネル一括作成ロジック
+async function executeChannelCreation({ guild, typeChoice, namesRaw, roleId, categoryId, executorName }) {
+    const channelNames = namesRaw
+        .split(/[\s,、]+/)
+        .map(name => name.trim())
+        .filter(name => name.length > 0);
+
+    if (channelNames.length === 0) {
+        throw new Error('チャンネル名が正しく入力されていません。');
+    }
+
+    let channelType = ChannelType.GuildText;
+    let typeLabel = '💬 テキストチャンネル';
+    if (typeChoice === 'voice') {
+        channelType = ChannelType.GuildVoice;
+        typeLabel = '🔊 通話チャンネル (VC)';
+    } else if (typeChoice === 'announcement') {
+        channelType = ChannelType.GuildAnnouncement;
+        typeLabel = '📢 お知らせチャンネル';
+    } else if (typeChoice === 'category') {
+        channelType = ChannelType.GuildCategory;
+        typeLabel = '📁 カテゴリ';
+    }
+
+    if (channelType === ChannelType.GuildAnnouncement && !guild.features.includes('COMMUNITY')) {
+        throw new Error('お知らせチャンネルを作成するには、サーバー設定から「コミュニティを有効にする」をONにする必要があります。');
+    }
+
+    const permissionOverwrites = [];
+    let targetRole = null;
+    if (roleId) {
+        targetRole = guild.roles.cache.get(roleId);
+        if (targetRole) {
+            permissionOverwrites.push(
+                {
+                    id: guild.id,
+                    deny: [PermissionFlagsBits.ViewChannel],
+                },
+                {
+                    id: targetRole.id,
+                    allow: [
+                        PermissionFlagsBits.ViewChannel,
+                        PermissionFlagsBits.Connect,
+                        PermissionFlagsBits.Speak,
+                        PermissionFlagsBits.SendMessages
+                    ],
+                },
+                {
+                    id: client.user.id,
+                    allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ManageChannels],
+                }
+            );
+        }
+    }
+
+    addLog(`[${guild.name}] ${executorName} が ${channelNames.length}個の「${typeLabel}」を作成開始...`);
+
+    const createdList = [];
+    const failedList = [];
+
+    for (const name of channelNames) {
+        try {
+            const created = await guild.channels.create({
+                name: name,
+                type: channelType,
+                parent: (channelType !== ChannelType.GuildCategory && categoryId) ? categoryId : null,
+                permissionOverwrites: permissionOverwrites
+            });
+            createdList.push(created);
+            addLog(`作成成功: #${name} (${typeLabel})`, 'SUCCESS');
+        } catch (err) {
+            failedList.push(name);
+            addLog(`作成失敗: ${name} - ${err.message}`, 'ERROR');
+        }
+    }
+
+    return { createdList, failedList, typeLabel, targetRole };
+}
+
+global.executeChannelCreation = executeChannelCreation;
+
+// スラッシュコマンド定義
+const commands = [
+    new SlashCommandBuilder()
+        .setName('create-channels')
+        .setDescription('チャンネルやVCを一気にまとめて作成します')
+        .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
+        .addStringOption(option =>
+            option.setName('type')
+                .setDescription('作成するチャンネルの種類を選択')
+                .setRequired(true)
+                .addChoices(
+                    { name: '💬 テキストチャンネル', value: 'text' },
+                    { name: '🔊 通話チャンネル (VC)', value: 'voice' },
+                    { name: '📢 お知らせチャンネル', value: 'announcement' },
+                    { name: '📁 カテゴリ', value: 'category' }
+                )
+        )
+        .addStringOption(option =>
+            option.setName('names')
+                .setDescription('チャンネル名をスペースかカンマ区切りで入力')
+                .setRequired(true)
+        )
+        .addRoleOption(option =>
+            option.setName('role')
+                .setDescription('閲覧できるロールを指定（任意）')
+                .setRequired(false)
+        )
+        .addChannelOption(option =>
+            option.setName('category')
+                .setDescription('入れる親カテゴリ（任意）')
+                .addChannelTypes(ChannelType.GuildCategory)
+                .setRequired(false)
+        )
+].map(cmd => cmd.toJSON());
+
+client.once('ready', async () => {
+    addLog(`Discordログイン完了: ${client.user.tag} (karaage-official-bot)`, 'SUCCESS');
+    const rest = new REST({ version: '10' }).setToken(TOKEN);
+    try {
+        await rest.put(Routes.applicationCommands(CLIENT_ID), { body: commands });
+        addLog('スラッシュコマンド (/create-channels) の登録が完了しました！', 'SUCCESS');
+    } catch (error) {
+        addLog(`コマンド登録エラー: ${error.message}`, 'ERROR');
+    }
+});
+
+client.on('interactionCreate', async interaction => {
+    if (!interaction.isChatInputCommand()) return;
+
+    if (interaction.commandName === 'create-channels') {
+        await interaction.deferReply();
+
+        const typeChoice = interaction.options.getString('type');
+        const namesRaw = interaction.options.getString('names');
+        const targetRole = interaction.options.getRole('role');
+        const parentCategory = interaction.options.getChannel('category');
+
+        try {
+            const result = await executeChannelCreation({
+                guild: interaction.guild,
+                typeChoice,
+                namesRaw,
+                roleId: targetRole ? targetRole.id : null,
+                categoryId: parentCategory ? parentCategory.id : null,
+                executorName: interaction.user.tag
+            });
+
+            const embed = new EmbedBuilder()
+                .setTitle('✅ 完了しました！')
+                .setDescription('指定されたチャンネルの一括作成が完了しました。')
+                .setColor(0x23a559)
+                .addFields(
+                    { name: '種類', value: result.typeLabel, inline: true },
+                    { name: '指定ロール', value: result.targetRole ? `${result.targetRole}` : 'なし（全員閲覧可）', inline: true },
+                    { name: '作成されたチャンネル', value: result.createdList.length > 0 ? result.createdList.map(c => c.toString()).join('\n') : 'なし' }
+                )
+                .setFooter({ text: 'karaage-official-bot チャンネル作成' })
+                .setTimestamp();
+
+            if (result.failedList.length > 0) {
+                embed.addFields({ name: '⚠️ 作成失敗', value: result.failedList.join(', ') });
+                embed.setColor(0xf0b232);
+            }
+
+            await interaction.editReply({ content: '完了しました！', embeds: [embed] });
+        } catch (err) {
+            addLog(`コマンド実行エラー: ${err.message}`, 'ERROR');
+            await interaction.editReply(`❌ **エラー:** ${err.message}`);
+        }
+    }
+});
+
+keepAlive();
+client.login(TOKEN);
