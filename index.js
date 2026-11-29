@@ -14,12 +14,13 @@ const client = new Client({
     intents: [GatewayIntentBits.Guilds]
 });
 
+// グローバルにクライアントを登録（ダッシュボード連携用）
 global.discordClient = client;
 
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
 
-// 共通チャンネル一括作成ロジック
+// 共通チャンネル一括作成ロジック（Discord・ダッシュボード共通）
 async function executeChannelCreation({ guild, typeChoice, namesRaw, roleId, categoryId, executorName }) {
     const channelNames = namesRaw
         .split(/[\s,、]+/)
@@ -132,6 +133,20 @@ const commands = [
                 .setDescription('入れる親カテゴリ（任意）')
                 .addChannelTypes(ChannelType.GuildCategory)
                 .setRequired(false)
+        ),
+    new SlashCommandBuilder()
+        .setName('rename-channel')
+        .setDescription('指定したチャンネルの名前を変更します')
+        .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
+        .addChannelOption(option =>
+            option.setName('channel')
+                .setDescription('変更するチャンネル')
+                .setRequired(true)
+        )
+        .addStringOption(option =>
+            option.setName('new_name')
+                .setDescription('新しいチャンネル名')
+                .setRequired(true)
         )
 ].map(cmd => cmd.toJSON());
 
@@ -140,7 +155,7 @@ client.once('ready', async () => {
     const rest = new REST({ version: '10' }).setToken(TOKEN);
     try {
         await rest.put(Routes.applicationCommands(CLIENT_ID), { body: commands });
-        addLog('スラッシュコマンド (/create-channels) の登録が完了しました！', 'SUCCESS');
+        addLog('スラッシュコマンドの登録が完了しました！', 'SUCCESS');
     } catch (error) {
         addLog(`コマンド登録エラー: ${error.message}`, 'ERROR');
     }
@@ -176,7 +191,7 @@ client.on('interactionCreate', async interaction => {
                     { name: '指定ロール', value: result.targetRole ? `${result.targetRole}` : 'なし（全員閲覧可）', inline: true },
                     { name: '作成されたチャンネル', value: result.createdList.length > 0 ? result.createdList.map(c => c.toString()).join('\n') : 'なし' }
                 )
-                .setFooter({ text: 'karaage-official-bot チャンネル作成' })
+                .setFooter({ text: 'karaage-official-bot チャンネル管理' })
                 .setTimestamp();
 
             if (result.failedList.length > 0) {
@@ -189,8 +204,26 @@ client.on('interactionCreate', async interaction => {
             addLog(`コマンド実行エラー: ${err.message}`, 'ERROR');
             await interaction.editReply(`❌ **エラー:** ${err.message}`);
         }
+    } else if (interaction.commandName === 'rename-channel') {
+        await interaction.deferReply({ ephemeral: true });
+
+        const targetChannel = interaction.options.getChannel('channel');
+        const newName = interaction.options.getString('new_name');
+
+        try {
+            const oldName = targetChannel.name;
+            await targetChannel.setName(newName);
+            addLog(`[${interaction.guild.name}] ${interaction.user.tag} がチャンネル名を変更: #${oldName} → #${newName}`, 'SUCCESS');
+            await interaction.editReply(`✅ チャンネル名を **#${oldName}** から **#${newName}** に変更しました！`);
+        } catch (err) {
+            addLog(`チャンネル名変更エラー: ${err.message}`, 'ERROR');
+            await interaction.editReply(`❌ **エラー:** チャンネル名の変更に失敗しました (${err.message})`);
+        }
     }
 });
 
+// WebサーバーおよびKeep-Alive機能を起動
 keepAlive();
+
+// Discordにログイン
 client.login(TOKEN);
