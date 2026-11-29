@@ -19,7 +19,7 @@ global.discordClient = client;
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
 
-// チャンネル一括作成ロジック
+// チャンネル一括作成ロジック（カテゴリ連携対応）
 async function executeChannelCreation({ guild, typeChoice, namesRaw, roleId, categoryId, executorName }) {
     const channelNames = namesRaw
         .split(/[\s,、]+/)
@@ -93,7 +93,7 @@ global.executeChannelCreation = executeChannelCreation;
 const commands = [
     new SlashCommandBuilder()
         .setName('create-channels')
-        .setDescription('チャンネルやVCを一気にまとめて作成します')
+        .setDescription('チャンネルやVCを一気にまとめて作成し、カテゴリに紐付けます')
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
         .addStringOption(option =>
             option.setName('type')
@@ -108,17 +108,17 @@ const commands = [
         )
         .addStringOption(option =>
             option.setName('names')
-                .setDescription('チャンネル名をスペースかカンマ区切りで入力')
+                .setDescription('チャンネル名をスペースかカンマ区切りで入力（例: 雑談 ゲーム）')
                 .setRequired(true)
         )
         .addRoleOption(option =>
             option.setName('role')
-                .setDescription('閲覧できるロールを指定（任意）')
+                .setDescription('閲覧できるロールを指定（任意・プライベート化）')
                 .setRequired(false)
         )
         .addChannelOption(option =>
             option.setName('category')
-                .setDescription('入れる親カテゴリ（任意）')
+                .setDescription('作成したチャンネルを入れる親カテゴリ（任意）')
                 .addChannelTypes(ChannelType.GuildCategory)
                 .setRequired(false)
         ),
@@ -169,10 +169,11 @@ client.on('interactionCreate', async interaction => {
 
             const embed = new EmbedBuilder()
                 .setTitle('✅ 完了しました！')
-                .setDescription('指定されたチャンネルの一括作成が完了しました。')
+                .setDescription('指定されたチャンネルの一括作成とカテゴリ連携が完了しました。')
                 .setColor(0x23a559)
                 .addFields(
                     { name: '種類', value: result.typeLabel, inline: true },
+                    { name: '親カテゴリ', value: parentCategory ? `${parentCategory.name}` : 'なし', inline: true },
                     { name: '指定ロール', value: result.targetRole ? `${result.targetRole}` : 'なし（全員閲覧可）', inline: true },
                     { name: '作成されたチャンネル', value: result.createdList.length > 0 ? result.createdList.map(c => c.toString()).join('\n') : 'なし' }
                 )
