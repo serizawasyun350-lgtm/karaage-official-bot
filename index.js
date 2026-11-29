@@ -14,13 +14,12 @@ const client = new Client({
     intents: [GatewayIntentBits.Guilds]
 });
 
-// グローバルにクライアントを登録（ダッシュボード連携用）
 global.discordClient = client;
 
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
 
-// 共通チャンネル一括作成ロジック（Discord・ダッシュボード共通）
+// チャンネル一括作成ロジック
 async function executeChannelCreation({ guild, typeChoice, namesRaw, roleId, categoryId, executorName }) {
     const channelNames = namesRaw
         .split(/[\s,、]+/)
@@ -54,23 +53,12 @@ async function executeChannelCreation({ guild, typeChoice, namesRaw, roleId, cat
         targetRole = guild.roles.cache.get(roleId);
         if (targetRole) {
             permissionOverwrites.push(
-                {
-                    id: guild.id,
-                    deny: [PermissionFlagsBits.ViewChannel],
+                { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
+                { 
+                    id: targetRole.id, 
+                    allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect, PermissionFlagsBits.Speak, PermissionFlagsBits.SendMessages] 
                 },
-                {
-                    id: targetRole.id,
-                    allow: [
-                        PermissionFlagsBits.ViewChannel,
-                        PermissionFlagsBits.Connect,
-                        PermissionFlagsBits.Speak,
-                        PermissionFlagsBits.SendMessages
-                    ],
-                },
-                {
-                    id: client.user.id,
-                    allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ManageChannels],
-                }
+                { id: client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ManageChannels] }
             );
         }
     }
@@ -138,16 +126,13 @@ const commands = [
         .setName('rename-channel')
         .setDescription('指定したチャンネルの名前を変更します')
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
-        .addChannelOption(option =>
-            option.setName('channel')
-                .setDescription('変更するチャンネル')
-                .setRequired(true)
-        )
-        .addStringOption(option =>
-            option.setName('new_name')
-                .setDescription('新しいチャンネル名')
-                .setRequired(true)
-        )
+        .addChannelOption(option => option.setName('channel').setDescription('変更するチャンネル').setRequired(true))
+        .addStringOption(option => option.setName('new_name').setDescription('新しいチャンネル名').setRequired(true)),
+    new SlashCommandBuilder()
+        .setName('delete-channel')
+        .setDescription('指定したチャンネルを削除します')
+        .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
+        .addChannelOption(option => option.setName('channel').setDescription('削除するチャンネル').setRequired(true))
 ].map(cmd => cmd.toJSON());
 
 client.once('ready', async () => {
@@ -206,7 +191,6 @@ client.on('interactionCreate', async interaction => {
         }
     } else if (interaction.commandName === 'rename-channel') {
         await interaction.deferReply({ ephemeral: true });
-
         const targetChannel = interaction.options.getChannel('channel');
         const newName = interaction.options.getString('new_name');
 
@@ -219,11 +203,21 @@ client.on('interactionCreate', async interaction => {
             addLog(`チャンネル名変更エラー: ${err.message}`, 'ERROR');
             await interaction.editReply(`❌ **エラー:** チャンネル名の変更に失敗しました (${err.message})`);
         }
+    } else if (interaction.commandName === 'delete-channel') {
+        await interaction.deferReply({ ephemeral: true });
+        const targetChannel = interaction.options.getChannel('channel');
+
+        try {
+            const channelName = targetChannel.name;
+            await targetChannel.delete();
+            addLog(`[${interaction.guild.name}] ${interaction.user.tag} がチャンネルを削除: #${channelName}`, 'SUCCESS');
+            await interaction.editReply(`✅ チャンネル **#${channelName}** を削除しました。`);
+        } catch (err) {
+            addLog(`チャンネル削除エラー: ${err.message}`, 'ERROR');
+            await interaction.editReply(`❌ **エラー:** チャンネルの削除に失敗しました (${err.message})`);
+        }
     }
 });
 
-// WebサーバーおよびKeep-Alive機能を起動
 keepAlive();
-
-// Discordにログイン
 client.login(TOKEN);
