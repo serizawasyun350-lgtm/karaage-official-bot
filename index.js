@@ -11,7 +11,7 @@ const {
 const { keepAlive, addLog } = require('./keep.alive.js');
 
 const client = new Client({
-    intents: [GatewayIntentBits.Guilds]
+    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers]
 });
 
 global.discordClient = client;
@@ -108,7 +108,7 @@ const commands = [
         )
         .addStringOption(option =>
             option.setName('names')
-                .setDescription('チャンネル名をスペースかカンマ区切りで入力（例: 雑談 ゲーム）')
+                .setDescription('チャンネル名をスペースかカンマ区切りで入力')
                 .setRequired(true)
         )
         .addRoleOption(option =>
@@ -119,6 +119,16 @@ const commands = [
         .addChannelOption(option =>
             option.setName('category')
                 .setDescription('作成したチャンネルを入れる親カテゴリ（任意）')
+                .addChannelTypes(ChannelType.GuildCategory)
+                .setRequired(false)
+        ),
+    new SlashCommandBuilder()
+        .setName('setup-counter')
+        .setDescription('サーバーのメンバー数やロール数を表示するカウンターVCを自動作成します')
+        .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
+        .addChannelOption(option =>
+            option.setName('category')
+                .setDescription('カウンターを配置するカテゴリ（任意）')
                 .addChannelTypes(ChannelType.GuildCategory)
                 .setRequired(false)
         ),
@@ -189,6 +199,40 @@ client.on('interactionCreate', async interaction => {
         } catch (err) {
             addLog(`コマンド実行エラー: ${err.message}`, 'ERROR');
             await interaction.editReply(`❌ **エラー:** ${err.message}`);
+        }
+    } else if (interaction.commandName === 'setup-counter') {
+        await interaction.deferReply({ ephemeral: true });
+        const parentCategory = interaction.options.getChannel('category');
+
+        try {
+            const guild = interaction.guild;
+            const memberCount = guild.memberCount;
+            const roleCount = guild.roles.cache.size;
+
+            // 誰も接続できない（見る専用の）VCとしてメンバー数とロール数を作成
+            const memberChannel = await guild.channels.create({
+                name: `👥 メンバー数: ${memberCount}人`,
+                type: ChannelType.GuildVoice,
+                parent: parentCategory ? parentCategory.id : null,
+                permissionOverwrites: [
+                    { id: guild.id, deny: [PermissionFlagsBits.Connect] } // 接続禁止（カウンター表示用）
+                ]
+            });
+
+            const roleChannel = await guild.channels.create({
+                name: `🛡️ ロール数: ${roleCount}個`,
+                type: ChannelType.GuildVoice,
+                parent: parentCategory ? parentCategory.id : null,
+                permissionOverwrites: [
+                    { id: guild.id, deny: [PermissionFlagsBits.Connect] }
+                ]
+            });
+
+            addLog(`[${guild.name}] カウンターチャンネルを作成しました`, 'SUCCESS');
+            await interaction.editReply(`✅ サーバーの人数やロール数を表示するカウンターチャンネルを作成しました！\n・${memberChannel.toString()}\n・${roleChannel.toString()}`);
+        } catch (err) {
+            addLog(`カウンター作成エラー: ${err.message}`, 'ERROR');
+            await interaction.editReply(`❌ **エラー:** カウンターの作成に失敗しました (${err.message})`);
         }
     } else if (interaction.commandName === 'rename-channel') {
         await interaction.deferReply({ ephemeral: true });
